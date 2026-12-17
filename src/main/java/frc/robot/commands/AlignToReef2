@@ -4,12 +4,12 @@ import edu.wpi.first.wpilibj2.command.Command;
 
 public class AlignToReef2 extends Command {
 
-    private double xError, yError;
+    private double xErr, yErr;
 
     private Drivetrain drivetrain;
-    private Limelight[] limelights;
-
     private PIDController depthController, latController;
+
+    private Translation2d target;
 
     private double depthP, depthI, depthD, latP, latI, latD
 
@@ -19,13 +19,11 @@ public class AlignToReef2 extends Command {
     private double desiredAngle;
     private Pose2d currPose, tagPose;
     private double tagAngle;
+    private double radA;
 
     public AlignToReef2() {
         drivetrain = drivetrain.getInstance();
-        limelights = new Limelight[]{
-            LimelightLeft.getInstance(), 
-            LimelightRight.getInstance()
-        }
+    
         SmartDashboard.putNumber("Align: depthP", 0);
         SmartDashboard.putNumber("Align: depthI", 0);
         SmartDashboard.putNumber("Align: depthD", 0);
@@ -54,19 +52,52 @@ public class AlignToReef2 extends Command {
 
         tagAngle = Math.IEEERemainder(Limelight.getAprilTagPose(tagId).getRotation().getDegrees() - 180.0, 360.0);
         tagPose = Limelight.getAprilTagPose(tagId);
+        radA = Math.toRadians(tagAngle);
+        target = tagPose.getTranslation().minus(new Translation2d(Math.cos(radA), Math.sin(radA)));
+
+        xErr = 999999999;
+        yErr = 999999999;
     }
 
     @Override
     public void execute() {
+        odometry = drivetrain.getPose();
+
+        depthP = SmartDashboard.getNumber("Align: depthP", 0);
+        depthI = SmartDashboard.getNumber("Align: depthI", 0);
+        depthD = SmartDashboard.getNumber("Align: depthD", 0);
+        latP = SmartDashboard.getNumber("Align: latP", 0);
+        latP = SmartDashboard.getNumber("Align: latI", 0);
+        latP = SmartDashboard.getNumber("Align: latD", 0);
+
+        depthController.setPID(latP, latI, latD);
+        lateralController.setPID(depthP, depthI, depthD);
+
+        xErr = odometry.getX() - target.getX(); 
+        yErr = odometry.getY() - target.getY(); 
+
+        double depthErr = Math.cos(radA) * xErr + Math.sin(radA) * yErr;
+        double depthVel = depthController.calculate(depthErr);
+
+        double latErr = -Math.sin(radA) * xErr + Math.cos(radA) * yErr;
+        double lateralVel = lateralController.calculate(latErr);
+
+        Translation2d lateralVector = (new Translation2d(-Math.sin(radA), Math.cos(radA))).times(lateralVel);
+        Translation2d depthVector = (new Translation2d(Math.cos(radA), Math.sin(radA))).times(depthVel);
+
+        Translation2d combinedVector = depthVector.plus(lateralVector); 
+
+        drivetrain.driveBlue(combinedVector, 0, true, new Translation2d(0, 0));
     }
 
     @Override
     public void end(boolean interrupted) {
+        //drivetrain.driveBlue(new Translation2d(0, 0), 0, true, new Translation2d(0, 0));
     }
 
     @Override
     public boolean isFinished() {
-        return false;
+        return latError < 0.1 && depthError < 1.5;
     }
 
 }
